@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>SHADOW FIGHT 2D</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #111; touch-action: none; user-select: none; font-family: 'Courier New', Courier, monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  
+  /* UI (Полоски здоровья) */
+  #ui-top { position: absolute; top: 20px; left: 20px; right: 20px; z-index: 10; display: flex; justify-content: space-between; align-items: flex-start; }
+  
+  .hp-container { width: 40%; height: 25px; background: rgba(0,0,0,0.7); border: 2px solid #555; border-radius: 5px; overflow: hidden; position: relative; box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+  .hp-bar { height: 100%; width: 100%; transition: width 0.2s; }
+  #p1-hp { background: linear-gradient(90deg, #00ffff, #0088ff); float: left; }
+  #p2-hp { background: linear-gradient(270deg, #ff0000, #ff5500); float: right; }
+  
+  .hp-text { position: absolute; top: 0; width: 100%; text-align: center; color: #fff; font-size: 14px; line-height: 21px; font-weight: bold; text-shadow: 1px 1px 2px #000; }
+  
+  #timer { font-size: 36px; color: #fff; font-weight: bold; text-shadow: 0 0 10px #fff; }
+  
+  /* Меню */
+  .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 100; display: none; flex-direction: column; justify-content: center; align-items: center; }
+  .overlay h1 { color: #f00; font-size: 40px; margin-bottom: 20px; text-align: center; text-shadow: 0 0 20px #f00; font-family: Impact, sans-serif; letter-spacing: 2px; }
+  .overlay h2 { color: #fff; font-size: 28px; margin-bottom: 20px; }
+  .overlay p { color: #aaa; font-size: 16px; margin-bottom: 30px; text-align: center;}
+  .btn-main { padding: 15px 40px; font-size: 20px; background: #222; color: #fff; border: 2px solid #fff; border-radius: 8px; cursor: pointer; margin: 10px; text-transform: uppercase; font-weight: bold; box-shadow: 0 0 15px rgba(255,255,255,0.2);}
+  .btn-main:active { transform: scale(0.95); }
+
+  /* Кнопки управления */
+  #controls { position: absolute; bottom: 0; left: 0; width: 100%; height: 150px; z-index: 20; display: none; justify-content: space-between; pointer-events: none; }
+  
+  .control-group { display: flex; padding: 20px; gap: 15px; pointer-events: auto; }
+  
+  .btn-ctrl { width: 70px; height: 70px; border-radius: 50%; background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.4); color: #fff; font-size: 24px; font-weight: bold; display: flex; align-items: center; justify-content: center; user-select: none; backdrop-filter: blur(4px); }
+  .btn-ctrl:active { background: rgba(255,255,255,0.4); transform: scale(0.9); }
+  
+  #btn-left { margin-bottom: 20px; }
+  #btn-right { margin-bottom: 20px; }
+  #btn-jump { background: rgba(0,255,0,0.2); border-color: #0f0; color: #0f0; }
+  #btn-attack { background: rgba(255,0,0,0.2); border-color: #f00; color: #f00; width: 85px; height: 85px; font-size: 20px; }
+
+  /* Анимация огня на фоне */
+  .particle { position: absolute; background: #f90; border-radius: 50%; pointer-events: none; opacity: 0.8; filter: blur(2px); }
+</style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  
+  <div id="ui-top">
+    <div class="hp-container"><div id="p1-hp" class="hp-bar"></div><div class="hp-text">ИГРОК</div></div>
+    <div id="timer">99</div>
+    <div class="hp-container"><div id="p2-hp" class="hp-bar"></div><div class="hp-text">ВРАГ</div></div>
+  </div>
+
+  <div id="menu" class="overlay" style="display: flex;">
+    <h1>SHADOW FIGHT</h1>
+    <p>Победи противника в смертельной битве!</p>
+    <button class="btn-main" id="start-btn" style="color: #0f0; border-color: #0f0;">В БОЙ</button>
+  </div>
+
+  <div id="game-over" class="overlay">
+    <h2 id="result-text">ПОБЕДА!</h2>
+    <button class="btn-main" id="restart-btn">ЗАНОВО</button>
+  </div>
+
+  <div id="controls">
+    <div class="control-group">
+      <div class="btn-ctrl" id="btn-left">◀</div>
+      <div class="btn-ctrl" id="btn-right">▶</div>
+    </div>
+    <div class="control-group">
+      <div class="btn-ctrl" id="btn-jump">⬆</div>
+      <div class="btn-ctrl" id="btn-attack">УДАР</div>
+    </div>
+  </div>
+
+<script>
+// --- НАСТРОЙКИ ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- ЗВУКИ (Синтез) ---
+let audioCtx;
+function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+function playSound(type) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+
+    if (type === 'hit') {
+        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, now); osc.frequency.exponentialRampToValueAtTime(40, now + 0.1);
+        gain.gain.setValueAtTime(0.5, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        osc.start(now); osc.stop(now + 0.1);
+    } else if (type === 'swing') {
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(400, now); osc.frequency.exponentialRampToValueAtTime(100, now + 0.1);
+        gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        osc.start(now); osc.stop(now + 0.1);
+    } else if (type === 'ko') {
+        osc.type = 'square'; osc.frequency.setValueAtTime(300, now); osc.frequency.exponentialRampToValueAtTime(50, now + 0.5);
+        gain.gain.setValueAtTime(0.5, now); gain.gain.linearRampToValueAtTime(0.01, now + 0.5);
+        osc.start(now); osc.stop(now + 0.5);
+    }
+}
+
+// --- ПЕРЕМЕННЫЕ ИГРЫ ---
+let player, enemy;
+let isPlaying = false, gameOver = false;
+let timer = 99, timerInterval;
+let gravity = 0.8;
+let groundY = H - 100; // Уровень земли
+
+// Частицы (огонь на фоне)
+let fireParticles = [];
+
+function initFire() {
+    for(let i=0; i<50; i++) {
+        let p = document.createElement('div');
+        p.className = 'particle';
+        let size = Math.random() * 20 + 10;
+        p.style.width = size + 'px';
+        p.style.height = size + 'px';
+        p.style.left = (W/2 - 50 + Math.random() * 100) + 'px';
+        p.style.bottom = '50px';
+        document.body.appendChild(p);
+        fireParticles.push({ el: p, x: W/2 - 50 + Math.random() * 100, y: H - 50, vy: -Math.random()*3 - 1, vx: (Math.random()-0.5)*2, life: Math.random() });
+    }
+}
+// (Упрощенный огонь через CSS частицы для атмосферы)
+function updateFire() {
+    for(let p of fireParticles) {
+        p.y += p.vy;
+        p.x += p.vx;
+        p.life -= 0.01;
+        if(p.life <= 0 || p.y < H/2) {
+            p.y = H - 50;
+            p.x = W/2 - 50 + Math.random() * 100;
+            p.life = 1;
+        }
+        p.el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        p.el.style.opacity = p.life;
+    }
+}
+
+// --- КЛАСС БОЙЦА ---
+class Fighter {
+    constructor(x, color, isPlayer) {
+        this.x = x;
+        this.y = groundY - 80; // Начальная высота
+        this.w = 40;
+        this.h = 80;
+        this.vx = 0;
+        this.vy = 0;
+        this.color = color;
+        this.isPlayer = isPlayer;
+        this.facing = isPlayer ? 1 : -1; // 1 = вправо, -1 = влево
+        this.hp = 100;
+        this.isGrounded = false;
+        this.isAttacking = false;
+        this.attackTimer = 0;
+        this.hitStun = 0;
+    }
+
+    update() {
+        if (this.hitStun > 0) {
+            this.hitStun--;
+            this.vx *= 0.9; // Замедление при получении урона
+        } else {
+            // Гравитация
+            this.vy += gravity;
+            this.y += this.vy;
+            this.x += this.vx;
+
+            // Земля
+            if (this.y + this.h > groundY) {
+                this.y = groundY - this.h;
+                this.vy = 0;
+                this.isGrounded = true;
+            } else {
+                this.isGrounded = false;
+            }
+        }
+
+        // Границы экрана
+        if (this.x < 0) this.x = 0;
+        if (this.x + this.w > W) this.x = W - this.w;
+
+        // Таймер атаки
+        if (this.attackTimer > 0) {
+            this.attackTimer--;
+            if (this.attackTimer <= 0) this.isAttacking = false;
+        }
+    }
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x + this.w/2, this.y);
+        
+        // Тень на земле
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.beginPath();
+        ctx.ellipse(0, groundY - this.y, this.w/2, 10, 0, 0, Math.PI*2);
+        ctx.fill();
+
+        // Светящийся контур (стиль Shadow Fight)
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = this.color;
+
+        // Тело (силуэт)
+        ctx.fillStyle = '#111'; // Темный силуэт
+        ctx.fillRect(-this.w/2, 20, this.w, this.h - 20); // Торс
+
+        // Голова
+        ctx.beginPath();
+        ctx.arc(0, 10, 15, 0, Math.PI*2);
+        ctx.fill();
+
+        // Глаза (светящиеся)
+        ctx.fillStyle = this.color;
+        ctx.shadowBlur = 10;
+        // Смещение глаз в зависимости от направления
+        let eyeOffset = this.facing * 5;
+        ctx.fillRect(eyeOffset - 2, 5, 6, 4);
+
+        // Руки/Ноги (простая анимация)
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        
+        // Ноги
+        ctx.beginPath();
+        ctx.moveTo(-10, this.h);
+        ctx.lineTo(-15, this.h + 15);
+        ctx.moveTo(10, this.h);
+        ctx.lineTo(15, this.h + 15);
+        ctx.stroke();
+
+        // Руки (Атака)
+        ctx.beginPath();
+        if (this.isAttacking) {
+            // Рука вытянута вперед
+            ctx.moveTo(0, 30);
+            ctx.lineTo(this.facing * 40, 30); 
+            // Меч/Кулак
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.facing * 40 - 5, 25, 10, 10);
+        } else {
+            // Руки опущены
+            ctx.moveTo(0, 30);
+            ctx.lineTo(-15, 50);
+            ctx.moveTo(0, 30);
+            ctx.lineTo(15, 50);
+        }
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    attack(opponent) {
+        if (this.isAttacking || this.attackTimer > 0 || this.hitStun > 0) return;
+        this.isAttacking = true;
+        this.attackTimer = 15; // Длительность анимации удара
+        playSound('swing');
+
+        // Проверка попадания
+        setTimeout(() => {
+            // Если враг в зоне поражения (впереди)
+            let dist = Math.abs((this.x + this.w/2) - (opponent.x + opponent.w/2));
+            let inFront = (opponent.x - this.x) * this.facing > 0;
+            
+            if (dist < 90 && inFront && !opponent.isAttacking) {
+                opponent.takeDamage(10, this.facing);
+            }
+        }, 100); // Удар наносится через 100мс после начала анимации
+    }
+
+    takeDamage(amount, direction) {
+        if (this.hitStun > 0) return;
+        this.hp -= amount;
+        this.hitStun = 20; // Оглушение
+        this.vx = direction * 10; // Отлетает назад
+        playSound('hit');
+
+        // Обновляем UI
+        if (this.isPlayer) {
+            document.getElementById('p1-hp').style.width = Math.max(0, this.hp) + '%';
+        } else {
+            document.getElementById('p2-hp').style.width = Math.max(0, this.hp) + '%';
+        }
+
+        if (this.hp <= 0) {
+            this.hp = 0;
+            endGame(this.isPlayer ? "ТЫ ПРОИГРАЛ" : "ПОБЕДА!");
+        }
+    }
+}
+
+// --- УПРАВЛЕНИЕ ---
+const keys = { left: false, right: false };
+let aiTimer = 0;
+
+function setupControls() {
+    // Кнопки
+    const btnLeft = document.getElementById('btn-left');
+    const btnRight = document.getElementById('btn-right');
+    const btnJump = document.getElementById('btn-jump');
+    const btnAttack = document.getElementById('btn-attack');
+
+    // Тач
+    btnLeft.addEventListener('touchstart', (e) => { e.preventDefault(); keys.left = true; }, {passive: false});
+    btnLeft.addEventListener('touchend', (e) => { e.preventDefault(); keys.left = false; }, {passive: false});
+    
+    btnRight.addEventListener('touchstart', (e) => { e.preventDefault(); keys.right = true; }, {passive: false});
+    btnRight.addEventListener('touchend', (e) => { e.preventDefault(); keys.right = false; }, {passive: false});
+    
+    btnJump.addEventListener('touchstart', (e) => { 
+        e.preventDefault(); 
+        if(player.isGrounded) { player.vy = -15; player.isGrounded = false; } 
+    }, {passive: false});
+    
+    btnAttack.addEventListener('touchstart', (e) => { 
+        e.preventDefault(); 
+        player.attack(enemy); 
+    }, {passive: false});
+
+    // Клавиатура (ПК)
+    document.addEventListener('keydown', (e) => {
+        if(e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+        if(e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+        if(e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'Space') {
+            if(player.isGrounded) { player.vy = -15; player.isGrounded = false; }
+        }
+        if(e.code === 'KeyJ' || e.code === 'Enter') {
+            player.attack(enemy);
+        }
+    });
+    document.addEventListener('keyup', (e) => {
+        if(e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+        if(e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+    });
+}
+setupControls();
+
+// --- ИГРОВОЙ ЦИКЛ ---
+function startGame() {
+    initAudio();
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('game-over').style.display = 'none';
+    document.getElementById('controls').style.display = 'flex';
+    
+    // Инициализация бойцов
+    player = new Fighter(W * 0.2, '#0ff', true); // Синий игрок
+    enemy = new Fighter(W * 0.8, '#f00', false); // Красный враг
+    
+    document.getElementById('p1-hp').style.width = '100%';
+    document.getElementById('p2-hp').style.width = '100%';
+    document.getElementById('timer').innerText = '99';
+    
+    timer = 99;
+    isPlaying = true;
+    gameOver = false;
+    keys.left = false; keys.right = false;
+
+    // Таймер
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+        if(!isPlaying || gameOver) return;
+        timer--;
+        document.getElementById('timer').innerText = timer;
+        if(timer <= 0) {
+            if(player.hp > enemy.hp) endGame("ПОБЕДА ПО ОЧКАМ!");
+            else if(enemy.hp > player.hp) endGame("ВРЕМЯ ВЫШЛО!");
+            else endGame("НИЧЬЯ");
+        }
+    }, 1000);
+}
+
+function endGame(text) {
+    gameOver = true;
+    isPlaying = false;
+    playSound('ko');
+    document.getElementById('game-over').style.display = 'flex';
+    document.getElementById('result-text').innerText = text;
+    document.getElementById('result-text').style.color = text.includes("ПОБЕДА") ? '#0f0' : '#f00';
+    document.getElementById('controls').style.display = 'none';
+}
+
+// --- ИИ ВРАГА ---
+function updateAI() {
+    if (!isPlaying || gameOver) return;
+    
+    // Расстояние до игрока
+    let dist = player.x - enemy.x;
+    
+    // Поворот к игроку
+    if (dist > 0) enemy.facing = 1;
+    else enemy.facing = -1;
+
+    // ИИ логика
+    aiTimer--;
+    if (aiTimer <= 0) {
+        let action = Math.random();
+        
+        // Если близко - атаковать или отойти
+        if (Math.abs(dist) < 100) {
+            if (action > 0.3) {
+                enemy.attack(player);
+            } else {
+                // Отступить
+                enemy.vx = enemy.facing * -5;
+            }
+            aiTimer = 40 + Math.random() * 30; // Задержка следующего действия
+        } 
+        // Если далеко - идти на сближение
+        else {
+            enemy.vx = enemy.facing * 3;
+            aiTimer = 20;
+        }
+        
+        // Случайный прыжок
+        if (action > 0.8 && enemy.isGrounded) {
+            enemy.vy = -12;
+            enemy.isGrounded = false;
+        }
+    }
+
+    // Трение (чтобы ИИ не скользил вечно)
+    if (enemy.hitStun <= 0 && aiTimer > 0) {
+        enemy.vx *= 0.85; 
+    }
+}
+
+// --- ОТРИСОВКА ---
+function drawBackground() {
+    // Мрачное небо
+    let grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#111');
+    grad.addColorStop(0.6, '#2a1a1a'); // Красноватый оттенок от огня
+    grad.addColorStop(1, '#111');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Луна
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.beginPath(); ctx.arc(W/2, H/3, 100, 0, Math.PI*2); ctx.fill();
+
+    // Силуэты руин на фоне
+    ctx.fillStyle = '#0a0a0a';
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(0, H*0.4);
+    ctx.lineTo(100, H*0.5);
+    ctx.lineTo(200, H*0.3);
+    ctx.lineTo(300, H*0.6);
+    ctx.lineTo(W-300, H*0.6);
+    ctx.lineTo(W-200, H*0.3);
+    ctx.lineTo(W-100, H*0.5);
+    ctx.lineTo(W, H*0.4);
+    ctx.lineTo(W, groundY);
+    ctx.fill();
+
+    // Земля (арена)
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, groundY, W, H - groundY);
+    
+    // Полоска огня на земле
+    ctx.fillStyle = '#f90';
+    ctx.fillRect(0, groundY, W, 2);
+
+    // Обновляем и рисуем частицы огня
+    updateFire();
+}
+
+function gameLoop() {
+    ctx.clearRect(0, 0, W, H);
+    
+    drawBackground();
+    
+    if (isPlaying && !gameOver) {
+        // Управление игроком
+        if (player.hitStun <= 0) {
+            if (keys.left) { player.vx = -5; player.facing = -1; }
+            else if (keys.right) { player.vx = 5; player.facing = 1; }
+            else { player.vx *= 0.7; } // Трение
+        }
+
+        updateAI();
+
+        player.update();
+        enemy.update();
+    }
+    
+    if (player && enemy) {
+        player.draw();
+        enemy.draw();
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+// Кнопки меню
+document.getElementById('start-btn').addEventListener('click', startGame);
+document.getElementById('restart-btn').addEventListener('click', startGame);
+
+// Запуск отрисовки
+initFire();
+gameLoop();
+
+</script>
+</body>
+</html>
